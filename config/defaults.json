@@ -1,0 +1,17 @@
+{
+  "policy_version": "cvd-v1.0",
+  "micro_batch_size": 16,
+  "late_grace_ms": 60000,
+  "sentinel_values": [-9999.0, -999.0, 99999.0],
+  "min_scale_floor": 1e-6,
+  "learning_rate": 0.08,
+  "lr_decay_gamma": 0.96,
+  "l2_regularization": 0.002,
+  "gradient_clip_norm": 2.5,
+  "popcorn_z_quarantine": 4.5,
+  "popcorn_z_attenuate": 2.4,
+  "long_tail_floor_weight": 0.35,
+  "parity_tolerance": 1e-11,
+  "default_weights": [0.42, 0.31, -0.18, 0.14],
+  "default_bias": 0.25
+}
