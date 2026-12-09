@@ -14,6 +14,7 @@
 - `deposition_accum`：硅棒沉积生长曲线岭回归未归一化梯度累积、L2 范数裁剪与步进学习率衰减调度。
 - `popcorn_defect_gate`：爆米花晶瘤异常分片隔离、合法高生长长尾保真降权与跨版本提交门控。
 - `cvd_version_wal`：基于 SQLite WAL 的策略版本台账、检查点快照、幂等提交、乐观锁校验与回滚冻结。
+- `rod_segment_relay`：钟罩炉分段上报装配、重传幂等去重、断线续传曲线对齐、拐点预警分级签发与回滚作废。
 - `rod_bench_replay`：单条 / 微批 / 整批 / 乱序 / 多钟罩分片五态等价验证器与线性 `tracemalloc` 性能基准。
 
 ## 快速开始
@@ -31,6 +32,12 @@ PYTHONPATH=src python3 -m poly_cvd_deposit.cli bench --items 1500 --batch-size 5
 # 运行五态数值等价与异常回放对拍
 PYTHONPATH=src python3 -m poly_cvd_deposit.cli fault-replay
 
+# 运行分段上报回放（乱序 + 重传幂等 + 拐点预警 + 回滚作废）
+PYTHONPATH=src python3 -m poly_cvd_deposit.cli segment-replay
+
+# 运行分段装配耗时与峰值内存基准（千级棒位）
+PYTHONPATH=src python3 -m poly_cvd_deposit.cli segment-bench --items 2000 --segments 40
+
 # 启动 HTTP 服务（默认 0.0.0.0:8000，Compose 映射 18405:8000）
 PYTHONPATH=src python3 -m poly_cvd_deposit.cli serve --host 0.0.0.0 --port 8000
 ```
@@ -41,7 +48,9 @@ PYTHONPATH=src python3 -m poly_cvd_deposit.cli serve --host 0.0.0.0 --port 8000
 - `GET /routes`：列出全部可用路由
 - `GET /api/v1/cvd/state`：查询当前激活策略版本、修订号、生长曲线参数与检查点水位
 - `POST /api/v1/cvd/batches`：提交还原炉硅芯棒生长批读数并触发聚合、门控与持久化
-- `POST /api/v1/cvd/policies/rollback`：回滚至历史修订号并冻结被取代批次
+- `POST /api/v1/cvd/segments`：分段上报各棒位进料比与沉积速率；重传幂等，到齐后按整炉一致曲线提交
+- `GET /api/v1/cvd/segments/state?lot_id=`：查询分段流曲线状态与拐点预警台账（缺省 `lot_id` 时列出全部流）
+- `POST /api/v1/cvd/policies/rollback`：回滚至历史修订号并冻结被取代批次、作废未结分段流
 - `GET /api/v1/cvd/audit`：获取提交审计记录、隔离计数与批次状态
 
 ## 容器部署

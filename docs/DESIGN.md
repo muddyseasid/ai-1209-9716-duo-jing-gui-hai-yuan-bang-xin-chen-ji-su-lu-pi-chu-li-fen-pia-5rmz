@@ -30,10 +30,14 @@ cvd_version_wal   belljar_lot_in
     popcorn_defect_gate
             |
             v
+     rod_segment_relay
+            |
+            v
      rod_bench_replay
 ```
 
 - `coordinator.py` 负责串联一次完整的批处理生命周期：从 `cvd_version_wal` 读取激活版本快照，依次驱动 `belljar_lot_in`、`trichloro_norm`、`rod_canonical_agg`、`deposition_accum` 与 `popcorn_defect_gate`，最终以幂等键与乐观锁修订号将结果提交回账本。
+- `rod_segment_relay` 复用同一组下游组件装配分段流：每个分段到达即幂等登记，并按检查点调度重算临时曲线；到齐后的最终重算与整炉批处理逐位一致，由 `coordinator.py` 经同一门控与 WAL 提交。
 - `cli.py` 与 `http_api.py` 仅作为薄接入层调用 `coordinator.py` 与 `rod_bench_replay`。
 
 ## 3. 版本传播与持久化隔离机制
@@ -41,3 +45,10 @@ cvd_version_wal   belljar_lot_in
 1. 批次启动时，协调器从 `cvd_version_wal` 获取包含 `policy_version`、`revision`、正则与裁剪参数以及当前曲线权重的不可变快照 `PolicySnapshot`。
 2. `trichloro_norm`、`rod_canonical_agg` 与 `deposition_accum` 在各自的输入输出结构中携带并核对 `policy_version` 与 `revision`。
 3. `popcorn_defect_gate` 在裁决前再次校验候选更新所绑定的版本是否与当前激活版本一致；一旦发生策略回滚或迟到批次撤回，所有依赖旧修订号的批次状态均置为 `FROZEN` 或 `RETRACTED`，后续提交将被门控拒绝。
+
+## 4. 分段上报与拐点预警机制
+
+1. **分段装配与幂等**：钟罩炉按段（`segment_index`）乱序上报各棒位读数。`rod_segment_relay` 以 `(idempotency_key, payload_digest)` 与 `segment_id` 双重判重——同内容重传只生效一次，同键异载或段位冲突即拒绝；断线补传因此不会重复计入曲线。
+2. **到齐一致性**：分段流绑定首个分段到达时的策略快照与时间窗。临时曲线复用整炉同一管线（门禁 → 归一 → 聚合 → 门控 → 累积），按检查点调度重算（每流至多约 `segment_max_curve_recomputes` 次，保证千级棒位下耗时与峰值内存随棒位数近似线性）；到齐时强制精确重算并提交 WAL，与整炉报送逐位一致。
+3. **系统决定何时预警**：拐点检测基于分段速率剖面的连续三段曲率与 MAD 稳健显著性。签发遵循完整度 × 信号双门槛——完整度过低一律不发（防误报），完整度足够且信号强时提前签发（防错过处置时机），到齐终审不通过即撤销；预警随每次曲线更新复评并生成新代次。
+4. **回滚作废**：策略回滚在 WAL 事务内推进修订号的同时，`coordinator.py` 通知 `rod_segment_relay` 将所有未关闭分段流置为 `VOIDED` 并撤销其活动预警；旧策略下未结分段不再接受补传。

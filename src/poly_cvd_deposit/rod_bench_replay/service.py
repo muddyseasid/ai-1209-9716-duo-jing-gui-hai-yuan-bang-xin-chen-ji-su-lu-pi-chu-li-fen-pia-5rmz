@@ -11,9 +11,10 @@ from poly_cvd_deposit.cvd_version_wal import PolicySnapshot
 from poly_cvd_deposit.deposition_accum import DepositionGradientAccumulator
 from poly_cvd_deposit.popcorn_defect_gate import PopcornDefectGate
 from poly_cvd_deposit.rod_canonical_agg import FurnaceShardPartial, RodCanonicalAggregator
+from poly_cvd_deposit.rod_segment_relay import RodSegmentRelay
 from poly_cvd_deposit.trichloro_norm import NormalizedRodSample, TrichloroNormalizer
 
-from .contracts import BenchMetrics, FaultReplaySummary, FiveWayParityReport, ModeOutcome
+from .contracts import BenchMetrics, FaultReplaySummary, FiveWayParityReport, ModeOutcome, SegmentBenchMetrics
 
 
 def default_bench_policy() -> PolicySnapshot:
@@ -160,6 +161,108 @@ class RodBenchReplaySuite:
         tracemalloc.stop()
 
         return BenchMetrics(items, batch_size, dt_full * 1000.0, items / dt_full, peak_bytes / 1024.0, dt_full / dt_half, out.valid_samples)
+
+    def _segment_stream_run(
+        self,
+        lot_id: str,
+        items: int,
+        num_segments: int,
+        seed: int,
+        batch_size: int,
+        policy: PolicySnapshot,
+        trace_memory: bool = False,
+    ) -> tuple[float, float, list, object, object, int, int]:
+        """Submit one shuffled segment stream with retransmissions; return timing, peak, and curve."""
+        readings, window = generate_synthetic_readings(items, seed=seed, include_faults=False)
+        seg_size = max(1, (items + num_segments - 1) // num_segments)
+        chunks = [readings[i : i + seg_size] for i in range(0, items, seg_size)]
+        total_segments = len(chunks)
+
+        relay = RodSegmentRelay(
+            self._ingestor, self._normalizer, self._aggregator, self._accumulator, self._gate,
+            batch_size=batch_size,
+        )
+        order = list(range(total_segments))
+        random.Random(seed).shuffle(order)
+        submissions: list[int] = []
+        duplicates = 0
+        for idx in order:
+            submissions.append(idx)
+            if idx % 3 == 0:
+                submissions.append(idx)  # immediate retry retransmission
+                duplicates += 1
+        submissions.append(order[0])  # late retransmission after completion
+        duplicates += 1
+
+        if trace_memory:
+            tracemalloc.start()
+        t0 = time.perf_counter()
+        for sidx in submissions:
+            relay.submit_segment(
+                lot_id=lot_id,
+                segment_id=f"{lot_id}-SEG-{sidx:04d}",
+                segment_index=sidx,
+                total_segments=total_segments,
+                idempotency_key=f"{lot_id}-seg-{sidx:04d}",
+                payload_digest=f"{lot_id}-digest-{sidx:04d}",
+                readings=chunks[sidx],
+                window=window,
+                policy=policy,
+                batch_size=batch_size,
+            )
+        elapsed = max(time.perf_counter() - t0, 1e-6)
+        peak_kb = 0.0
+        if trace_memory:
+            _, peak_bytes = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+            peak_kb = peak_bytes / 1024.0
+
+        state = relay.get_state(lot_id)
+        return elapsed, peak_kb, readings, window, state, duplicates, total_segments
+
+    def run_segment_bench(
+        self,
+        items: int = 2000,
+        num_segments: int = 40,
+        seed: int = 97,
+        batch_size: int = 16,
+        policy: PolicySnapshot | None = None,
+    ) -> SegmentBenchMetrics:
+        """Segmented-relay bench: shuffled segments + duplicates, parity vs whole-furnace curve."""
+        active_policy = policy or default_bench_policy()
+        half_items = max(100, items // 2)
+        half_segments = max(2, num_segments // 2)
+
+        dt_half, _, _, _, _, _, _ = self._segment_stream_run(
+            "BENCH-SEG-HALF", half_items, half_segments, seed + 1, batch_size, active_policy
+        )
+        dt_full, _, readings, window, state, duplicates, total_segments = self._segment_stream_run(
+            "BENCH-SEG-FULL", items, num_segments, seed, batch_size, active_policy
+        )
+        _, peak_kb, _, _, _, _, _ = self._segment_stream_run(
+            "BENCH-SEG-MEM", items, num_segments, seed, batch_size, active_policy, trace_memory=True
+        )
+
+        whole = self._run_slice_topology(
+            "bench_whole", "BENCH-SEG-WHOLE", readings, window, active_policy, batch_size, True
+        )
+        weight_diffs = [abs(w1 - w2) for w1, w2 in zip(state.weights, whole.weights_after)]
+        parity_max = max(weight_diffs + [abs(state.bias - whole.bias_after)]) if weight_diffs else abs(
+            state.bias - whole.bias_after
+        )
+
+        return SegmentBenchMetrics(
+            items=items,
+            num_segments=total_segments,
+            duplicate_submissions=duplicates,
+            elapsed_ms=dt_full * 1000.0,
+            items_per_sec=items / dt_full,
+            peak_memory_kb=peak_kb,
+            linear_scaling_ratio=dt_full / max(dt_half, 1e-6),
+            parity_max_diff=parity_max,
+            curve_match=parity_max <= 1e-11,
+            committed_valid_samples=state.valid_samples,
+        )
 
     def run_fault_replay(self, seed: int = 42, policy: PolicySnapshot | None = None) -> FaultReplaySummary:
         active_policy = policy or default_bench_policy()

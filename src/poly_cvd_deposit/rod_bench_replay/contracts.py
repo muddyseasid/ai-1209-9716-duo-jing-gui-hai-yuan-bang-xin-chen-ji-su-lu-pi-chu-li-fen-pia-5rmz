@@ -72,6 +72,34 @@ class BenchMetrics:
 
 
 @dataclass(frozen=True)
+class SegmentBenchMetrics:
+    items: int
+    num_segments: int
+    duplicate_submissions: int
+    elapsed_ms: float
+    items_per_sec: float
+    peak_memory_kb: float
+    linear_scaling_ratio: float
+    parity_max_diff: float
+    curve_match: bool
+    committed_valid_samples: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "items": self.items,
+            "num_segments": self.num_segments,
+            "duplicate_submissions": self.duplicate_submissions,
+            "elapsed_ms": round(self.elapsed_ms, 3),
+            "items_per_sec": round(self.items_per_sec, 2),
+            "peak_memory_kb": round(self.peak_memory_kb, 2),
+            "linear_scaling_ratio": round(self.linear_scaling_ratio, 3),
+            "parity_max_diff": self.parity_max_diff,
+            "curve_match": self.curve_match,
+            "committed_valid_samples": self.committed_valid_samples,
+        }
+
+
+@dataclass(frozen=True)
 class FaultReplaySummary:
     seed: int
     parity_passed: bool

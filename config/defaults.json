@@ -13,5 +13,13 @@
   "long_tail_floor_weight": 0.35,
   "parity_tolerance": 1e-11,
   "default_weights": [0.42, 0.31, -0.18, 0.14],
-  "default_bias": 0.25
+  "default_bias": 0.25,
+  "segment_min_completeness_floor": 0.5,
+  "segment_high_water_completeness": 0.75,
+  "segment_early_z": 4.0,
+  "segment_normal_z": 2.5,
+  "segment_retract_z": 1.5,
+  "segment_inflection_abs_floor": 0.05,
+  "segment_min_curvature_points": 3,
+  "segment_max_curve_recomputes": 32
 }
